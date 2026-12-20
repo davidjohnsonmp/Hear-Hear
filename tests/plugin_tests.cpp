@@ -173,6 +173,16 @@ int main (int argc, char** argv)
             }
         check (same, "a saved project comes back with every setting");
         check (b.envelopeShape (1) == a.envelopeShape (1), "and its drawn envelopes");
+
+        // As a host validator does: leave switches part-way, then load a project.
+        for (auto* q : b.getParameters())
+            q->setValue (0.37f);
+        b.setStateInformation (saved.getData(), (int) saved.getSize());
+        bool exact = true;
+        for (auto* q : a.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q))
+                exact &= std::abs (r->getValue() - b.getParameters()[q->getParameterIndex()]->getValue()) < 1.0e-4f;
+        check (exact, "loading a project sets every parameter exactly, switches included");
         check (b.presetName() == a.presetName() && b.lockMix.load(), "and the preset name and Lock mix");
 
         set (b, hh::mix, 12.0f);

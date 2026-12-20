@@ -305,6 +305,13 @@ void Processor::setStateInformation (const void* data, int size)
         return;
     const auto tree = juce::ValueTree::fromXml (*xml);
     state.replaceState (tree);
+    // replaceState leaves a parameter alone when its saved value rounds to what it
+    // holds now, so an on/off switch can be left part-way between. Set every
+    // parameter to exactly what was saved.
+    for (auto* q : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (q))
+            if (auto* raw = state.getRawParameterValue (ranged->getParameterID()))
+                ranged->setValueNotifyingHost (ranged->convertTo0to1 (raw->load()));
     for (int k = 0; k < hh::envelopes; ++k)
     {
         hh::Shape s = engine.envelopeShape (k);
