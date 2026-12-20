@@ -45,6 +45,7 @@ public:
     float source (Source s) const { return sources[(size_t) s]; }
     double envelopePosition (int which) const { return envelope[(size_t) std::clamp (which, 0, envelopes - 1)].position(); }
     int activeGrains() const { return grains.activeGrains(); }
+    int grainView (Granulator::View* out, int most) const { return grains.view (out, most); }
     float compression() const { return master.reduction(); }
     double tailSeconds() const;
 

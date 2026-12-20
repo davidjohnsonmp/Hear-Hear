@@ -56,6 +56,15 @@ public:
     void process (const float* inL, const float* inR, float* outL, float* outR, int n, const GrainSettings&);
 
     int activeGrains() const;
+
+    // For the window: where each playing grain is reading, how far through it is, and
+    // where it sits left to right.
+    struct View
+    {
+        float secondsAgo, progress, pan, pitch;   // pitch in semitones
+        bool backwards;
+    };
+    int view (View* out, int most) const;
     int grainsStarted() const { return started; }
 
 private:
@@ -67,6 +76,7 @@ private:
         int length = 0, age = 0;
         float taper = 1.0f;       // fraction of the grain spent fading
         float gainL = 1.0f, gainR = 1.0f;
+        float pan = 0.0f, semitones = 0.0f;
     };
 
     void startGrain (const GrainSettings&);

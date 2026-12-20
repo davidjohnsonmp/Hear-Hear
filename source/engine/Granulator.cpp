@@ -110,6 +110,20 @@ int Granulator::activeGrains() const
     return n;
 }
 
+int Granulator::view (View* out, int most) const
+{
+    int n = 0;
+    for (const auto& v : voice)
+    {
+        if (! v.active || n >= most)
+            continue;
+        double ago = (double) write - v.readL;
+        ago -= std::floor (ago / (double) size) * (double) size;
+        out[n++] = { (float) (ago / rate), (float) v.age / (float) v.length, v.pan, v.semitones, v.step < 0.0 };
+    }
+    return n;
+}
+
 float Granulator::window (const Voice& v) const
 {
     const float x = ((float) v.age + 0.5f) / (float) v.length;
@@ -173,6 +187,8 @@ void Granulator::startGrain (const GrainSettings& s)
     const float pan = std::clamp (s.stereo, 0.0f, 1.0f) * random.bipolar();
     v.gainL = std::min (1.0f, 1.0f - pan);
     v.gainR = std::min (1.0f, 1.0f + pan);
+    v.pan = pan;
+    v.semitones = semitones;
     v.active = true;
 }
 
