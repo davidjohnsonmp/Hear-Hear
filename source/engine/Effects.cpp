@@ -62,6 +62,7 @@ const char* controlName (Effect e, int k)
         { "Rate", "Depth", "Feedback" },
         { "Rate", "Depth", "Feedback" },
         { "Bits", "Downsample", "Tone" },
+        { "Decay", "Seat", "Occupancy" },
     };
     return names[std::clamp ((int) e, 0, (int) Effect::count - 1)][std::clamp (k, 0, 2)];
 }
@@ -78,6 +79,12 @@ std::string controlText (Effect e, int k, float v)
         case Effect::chorus: return k == 0 ? hz (chorusHz (v)) : fmt ("%.0f%%", v * 100.0);
         case Effect::phaser: return k == 0 ? hz (phaserHz (v)) : fmt ("%.0f%%", v * 100.0);
         case Effect::crusher: return k == 0 ? fmt ("%.1f bits", crushBits (v)) : k == 1 ? fmt ("1/%.0f", crushFactor (v)) : hz (crushToneHz (v));
+        case Effect::chamber:
+            if (k == 0)
+                return fmt ("%.1fx", 0.5 * std::pow (5.0, (double) v));
+            if (k == 1)
+                return v < 0.34f ? "Front bench" : v < 0.67f ? "Back benches" : "Gallery";
+            return fmt ("%.0f%% full", v * 100.0);
         case Effect::off:
         case Effect::count: break;
     }
@@ -122,6 +129,7 @@ void EffectSlot::prepare (double sampleRate)
     }
     for (int i = 0; i < lines; ++i)
         line[(size_t) i].prepare ((int) (lineMs[i] * 0.001f * reverbSizeOf (1.0f) * fr) + 4);
+    room.prepare (rate);
     chorusL.prepare ((int) (rate * 0.05));
     chorusR.prepare ((int) (rate * 0.05));
     dryL.assign (4096, 0.0f);
@@ -147,6 +155,7 @@ void EffectSlot::reset()
     for (auto& d : lineDamp)
         d.reset();
     reverbSize = -1.0f;
+    room.reset();
     chorusL.clear();
     chorusR.clear();
     chorusPhase = 0.0;
@@ -165,6 +174,7 @@ float EffectSlot::tail() const
     switch (current)
     {
         case Effect::reverb: return reverbSeconds (lastA) * 1.2f;
+        case Effect::chamber: return ChamberRoom::seconds (lastA, lastC) * 1.2f;
         case Effect::delay:
         {
             const float fb = std::max (0.01f, lastB * 0.95f);
@@ -212,6 +222,7 @@ void EffectSlot::process (float* l, float* r, int n, Effect type, float a, float
         case Effect::chorus: chorus (l, r, n, a, b, c); break;
         case Effect::phaser: phaser (l, r, n, a, b, c); break;
         case Effect::crusher: crusher (l, r, n, a, b, c); break;
+        case Effect::chamber: room.process (l, r, n, a, b, c); break;
         case Effect::off:
         case Effect::count: break;
     }

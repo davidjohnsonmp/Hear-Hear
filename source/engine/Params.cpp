@@ -19,9 +19,10 @@ const char* const lfoGridNames[] = { "1/64T", "1/64", "1/32T", "1/32", "1/16T", 
 const double lfoGridValues[] = { 1.0 / 24, 1.0 / 16, 1.0 / 12, 1.0 / 8, 1.0 / 6, 1.0 / 4, 1.0 / 3, 1.0 / 2, 2.0 / 3, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 };
 const char* const scaleNames[] = { "Free", "Chromatic", "Major", "Minor", "Dorian", "Phrygian", "Lydian", "Mixolydian", "Harmonic minor",
                                    "Major pentatonic", "Minor pentatonic", "Whole tone", "Fifths", "Octaves", "Major chord", "Minor chord", "Sus chord" };
-const char* const effectNames[] = { "Off", "Filter", "Drive", "Delay", "Reverb", "Chorus", "Phaser", "Crusher" };
+const char* const effectNames[] = { "Off", "Filter", "Drive", "Delay", "Reverb", "Chorus", "Phaser", "Crusher", "Chamber" };
+const char* const callNames[] = { "Mixed", "Hear, hear", "Shame", "Aha", "Ooh", "Answer the question", "Yeah" };
 const char* const lfoShapeNames[] = { "Sine", "Triangle", "Ramp up", "Ramp down", "Square", "Steps", "Drift" };
-const char* const sourceNames[] = { "None", "Macro 1", "Macro 2", "LFO 1", "LFO 2", "Envelope 1", "Envelope 2", "Follower" };
+const char* const sourceNames[] = { "None", "Macro 1", "Macro 2", "LFO 1", "LFO 2", "Envelope 1", "Envelope 2", "Follower", "Transient", "Crowd" };
 
 constexpr int n (const char* const* list, size_t bytes) { return (int) (bytes / sizeof (list[0])); }
 #define LIST(x) x, n (x, sizeof (x))
@@ -29,7 +30,9 @@ constexpr int n (const char* const* list, size_t bytes) { return (int) (bytes / 
 // The destinations, in the order saved in a modulation slot. Only add to the end.
 const P destinationParams[] = { grainSize, density, position, spray, pitch, pitchSpread, reverse, shape, stereo, jitter, feedback,
                                 grainLowCut, grainHighCut, fx1A, fx1B, fx1C, fx1Mix, fx2A, fx2B, fx2C, fx2Mix,
-                                compress, lowCut, highCut, mix, lfo1Rate, lfo2Rate, env1Rate, env2Rate };
+                                compress, lowCut, highCut, mix, lfo1Rate, lfo2Rate, env1Rate, env2Rate,
+                                // 1.1
+                                glide, burst, crowd, murmur, rumble, calls, swellRate, crowdRoom };
 constexpr int destinationCount = (int) (sizeof (destinationParams) / sizeof (destinationParams[0]));
 const char* destinationNames[destinationCount + 1] {};
 
@@ -112,6 +115,24 @@ Table::Table()
     r[followAttack] = number ("followAttack", "Follower Attack", "ms", 1.0f, 200.0f, 10.0f, Curve::log, false);
     r[followRelease] = number ("followRelease", "Follower Release", "ms", 10.0f, 2000.0f, 250.0f, Curve::log, false);
     r[followGain] = number ("followGain", "Follower Gain", "dB", 0.0f, 36.0f, 12.0f, Curve::linear, false);
+
+    r[glide] = number ("glide", "Grain Glide", "st", -12.0f, 12.0f, 0.0f, Curve::linear);
+    r[burst] = number ("burst", "Burst", "%", 0.0f, 100.0f, 0.0f, Curve::linear);
+    r[transientSens] = number ("transientSens", "Transient Sensitivity", "%", 0.0f, 100.0f, 50.0f, Curve::linear, false);
+    r[env1Retrigger] = toggle ("env1Retrigger", "Envelope 1 Retrigger", false);
+    r[env2Retrigger] = toggle ("env2Retrigger", "Envelope 2 Retrigger", false);
+
+    r[crowd] = number ("crowd", "Crowd", "%", 0.0f, 100.0f, 0.0f, Curve::linear);
+    r[members] = number ("members", "Members", "", 20.0f, 650.0f, 300.0f, Curve::integer, false);
+    r[murmur] = number ("murmur", "Murmur", "%", 0.0f, 100.0f, 70.0f, Curve::linear);
+    r[rumble] = number ("rumble", "Rumble", "%", 0.0f, 100.0f, 40.0f, Curve::linear);
+    r[calls] = number ("calls", "Calls", "%", 0.0f, 100.0f, 60.0f, Curve::linear);
+    r[callType] = list ("callType", "Call", LIST (callNames), 0.0f);
+    r[swellRate] = number ("swellRate", "Swell Rate", "/min", 0.0f, 20.0f, 2.0f, Curve::linear);
+    r[react] = number ("react", "React", "%", 0.0f, 100.0f, 60.0f, Curve::linear, false);
+    r[keepMurmur] = toggle ("keepMurmur", "Keep Murmuring", false);
+    r[swell] = toggle ("swell", "Swell", false);
+    r[crowdRoom] = number ("crowdRoom", "Distance", "%", 0.0f, 100.0f, 45.0f, Curve::linear);
 
     destinationNames[0] = "None";
     for (int i = 0; i < destinationCount; ++i)

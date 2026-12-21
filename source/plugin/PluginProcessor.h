@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <vector>
 
 // What the window shows. Written by the audio thread, read by the window.
 struct Display
@@ -24,6 +25,15 @@ struct Display
     std::array<std::atomic<float>, (size_t) hh::Source::count> source {};
     std::array<std::atomic<float>, hh::envelopes> envelopePosition {};
     std::atomic<float> inLevel { 0.0f }, outLevel { 0.0f }, compression { 0.0f };
+    static constexpr int crowdDots = hh::Crowd::talkers + hh::Crowd::callers;
+    struct Member
+    {
+        std::atomic<float> x { 0.0f }, level { 0.0f };
+        std::atomic<int> side { 1 }, row { 0 };
+        std::atomic<bool> calling { false };
+    };
+    std::array<Member, crowdDots> member;
+    std::atomic<int> memberCount { 0 }, swells { 0 };
     std::atomic<int> frames { 0 };
 };
 
@@ -74,7 +84,15 @@ public:
     juce::String presetName() const { return presetLabel; }
     int presetIndex() const { return currentPreset; }
 
+    // Modulation by dragging a source onto a control: uses the slot already joining the
+    // two, or the first free one. Returns the slot, or -1 if none is free or the control
+    // can't be modulated.
+    int assign (hh::Source, int param, float amount = 25.0f);
+    void unassign (int slot);
+    std::vector<int> slotsFor (int param) const;   // the slots that move this control
+
     std::atomic<bool> lockMix { false };          // keep Mix when changing preset
+    std::atomic<bool> padThrow { true };          // the pad drifts on after a flick
     std::atomic<float> windowScale { 1.0f };
     std::atomic<int> page { 0 };
 

@@ -110,6 +110,12 @@ int Granulator::activeGrains() const
     return n;
 }
 
+void Granulator::burst (int count, const GrainSettings& s)
+{
+    for (int k = 0; k < count; ++k)
+        startGrain (s);
+}
+
 int Granulator::view (View* out, int most) const
 {
     int n = 0;
@@ -119,7 +125,8 @@ int Granulator::view (View* out, int most) const
             continue;
         double ago = (double) write - v.readL;
         ago -= std::floor (ago / (double) size) * (double) size;
-        out[n++] = { (float) (ago / rate), (float) v.age / (float) v.length, v.pan, v.semitones, v.step < 0.0 };
+        const float progress = (float) v.age / (float) v.length;
+        out[n++] = { (float) (ago / rate), progress, v.pan, v.semitones + v.glide * progress, v.step < 0.0 };
     }
     return n;
 }
@@ -168,17 +175,50 @@ void Granulator::startGrain (const GrainSettings& s)
     const double len = (double) v.length;
     const double writing = s.freeze ? 0.0 : 1.0;
     double ago = (double) (std::max (0.0f, s.positionMs) + std::max (0.0f, s.sprayMs) * random.unit()) * 0.001 * rate;
-    const double change = (writing - v.step) * len;   // how much `ago` changes over the grain
     const double lowest = 4.0, highest = (double) size - 8.0;
-    if (change < 0.0)
-        ago = std::max (ago, lowest - change);
-    if (std::max (ago, ago + change) > highest)
-        ago = highest - std::max (0.0, change);
-    if (ago < lowest)
+    const float glide = std::clamp (s.glide, -24.0f, 24.0f);
+    v.glide = glide;
+    v.stepScale = 1.0;
+    if (glide == 0.0f)
     {
-        // The grain is longer than the memory allows at this pitch: shorten it.
-        ago = lowest;
-        v.length = std::max (16, (int) ((highest - lowest) / std::max (1.0e-6, std::abs (writing - v.step))));
+        const double change = (writing - v.step) * len;   // how much `ago` changes over the grain
+        if (change < 0.0)
+            ago = std::max (ago, lowest - change);
+        if (std::max (ago, ago + change) > highest)
+            ago = highest - std::max (0.0, change);
+        if (ago < lowest)
+        {
+            // The grain is longer than the memory allows at this pitch: shorten it.
+            ago = lowest;
+            v.length = std::max (16, (int) ((highest - lowest) / std::max (1.0e-6, std::abs (writing - v.step))));
+        }
+    }
+    else
+    {
+        // The speed changes as the grain slides, so look along it for how near and how
+        // far back it reads, and shorten it until both fit.
+        const double startStep = v.step;
+        for (;;)
+        {
+            const double n = (double) v.length;
+            const double mul = std::pow (2.0, (double) glide / 12.0 / n);
+            const auto travelled = [&] (double t) { return startStep * (std::pow (mul, t) - 1.0) / (mul - 1.0); };
+            double nearest = 0.0, furthest = 0.0;
+            for (int k = 1; k <= 16; ++k)
+            {
+                const double t = n * (double) k / 16.0;
+                const double d = writing * t - travelled (t);
+                nearest = std::min (nearest, d);
+                furthest = std::max (furthest, d);
+            }
+            if (furthest - nearest <= highest - lowest || v.length <= 16)
+            {
+                ago = std::clamp (ago, lowest - nearest, std::max (lowest - nearest, highest - furthest));
+                v.stepScale = mul;
+                break;
+            }
+            v.length = std::max (16, v.length / 2);
+        }
     }
     v.readL = (double) write - ago;
 
@@ -262,6 +302,7 @@ void Granulator::process (const float* inL, const float* inR, float* outL, float
             l += w * v.gainL * hermite (memL, mask, v.readL);
             rr += w * v.gainR * hermite (memR, mask, v.readL);
             v.readL += v.step;
+            v.step *= v.stepScale;
             if (v.readL >= (double) size || v.readL < 0.0)
                 v.readL -= std::floor (v.readL / (double) size) * (double) size;
             if (++v.age >= v.length)

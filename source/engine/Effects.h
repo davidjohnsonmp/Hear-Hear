@@ -6,6 +6,7 @@
 // depends on the effect, and a mix.
 #pragma once
 
+#include "Chamber.h"
 #include "Dsp.h"
 #include "Params.h"
 
@@ -51,6 +52,7 @@ private:
     void chorus (float* l, float* r, int n, float a, float b, float c);
     void phaser (float* l, float* r, int n, float a, float b, float c);
     void crusher (float* l, float* r, int n, float a, float b, float c);
+    ChamberRoom room;
 
     double rate = 48000.0;
     float fr = 48000.0f;

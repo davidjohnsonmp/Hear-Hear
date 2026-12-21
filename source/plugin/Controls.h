@@ -45,7 +45,7 @@ public:
 
 // One number you drag. Double-click to type, Option-click for the default, scroll or
 // use the arrow keys for small steps. A hollow square shows where modulation has it now.
-class Tile final : public juce::Slider
+class Tile final : public juce::Slider, public juce::DragAndDropTarget
 {
 public:
     Tile (Processor&, int param, juce::String title = {});
@@ -69,9 +69,16 @@ public:
     void refresh (bool audioRunning);   // from the window's timer: follows modulation
     int param() const noexcept { return index; }
 
+    // A source dragged from the strip at the bottom of the window lands here.
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+
 private:
     void startTyping();
     void finishTyping (bool keep);
+    void showRoutes();
     juce::Rectangle<float> numberArea() const;
     juce::String currentTitle() const;
     juce::String currentText() const;
@@ -80,7 +87,10 @@ private:
     int index;
     juce::String title;
     float defaultValue = 0.0f, shownModulation = -1.0f;
-    bool ignoreGesture = false, wasActive = true;
+    bool ignoreGesture = false, wasActive = true, dropping = false;
+    int amountSlot = -1;          // Command-drag sets how far this source moves the control
+    float amountStart = 0.0f;
+    int routesShown = -1;
     std::unique_ptr<juce::TextEditor> entry;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
@@ -117,6 +127,9 @@ class XyPad final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit XyPad (Processor&);
+    // Let go mid-flick and the dot keeps going, bounces off the edges and settles.
+    void drift (float seconds);   // from the window's timer, on any page
+    bool drifting() const noexcept { return throwing; }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -128,9 +141,55 @@ public:
 private:
     juce::Rectangle<float> padArea() const;
     void moveTo (juce::Point<float>);
+    void stopDrift();
     Processor& processor;
     float x = -1.0f, y = -1.0f;
-    bool dragging = false;
+    bool dragging = false, throwing = false;
+    juce::Point<float> velocity, lastAt;   // in pad units (0..1) a second
+    double lastTime = 0.0;
+};
+
+// Something that moves controls, as a chip you drag onto the control you want it to move.
+class SourceChip final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    SourceChip (const Processor&, hh::Source);
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void refresh();
+    static juce::String label (hh::Source);
+    static constexpr const char* prefix = "hh-source:";
+
+private:
+    const Processor& processor;
+    hh::Source source;
+    float shown = -1.0f;
+};
+
+// A page tab that opens its page when a source is dragged over it, so you can carry a
+// source to a control on another page.
+class PageTab final : public juce::TextButton, public juce::DragAndDropTarget
+{
+public:
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith (SourceChip::prefix); }
+    void itemDragEnter (const SourceDetails&) override { if (onClick) onClick(); }
+    void itemDropped (const SourceDetails&) override {}
+};
+
+// The House from above, from the Bar to the Speaker's chair: who is talking (small
+// squares) and who is calling out (large ones), on the benches either side of the floor.
+class CrowdView final : public juce::Component
+{
+public:
+    explicit CrowdView (const Processor&);
+    void paint (juce::Graphics&) override;
+    void refresh();
+
+private:
+    const Processor& processor;
+    struct Dot { float x, y, size; bool calling; };
+    std::vector<Dot> dots;
+    int lastFrame = -1, idle = 0, talking = 0, calling = 0;
 };
 
 // The grains as they play: how far back each reads (left is longer ago) and at what

@@ -37,6 +37,7 @@ struct GrainSettings
     float feedback = 0.0f;        // 0 to 0.95
     bool freeze = false;
     float lowCut = 20.0f, highCut = 20000.0f;
+    float glide = 0.0f;           // semitones each grain slides by as it plays
 };
 
 class Granulator
@@ -56,6 +57,8 @@ public:
     void process (const float* inL, const float* inR, float* outL, float* outR, int n, const GrainSettings&);
 
     int activeGrains() const;
+    // Starts `count` grains at once, as on a hard-picked note.
+    void burst (int count, const GrainSettings&);
 
     // For the window: where each playing grain is reading, how far through it is, and
     // where it sits left to right.
@@ -73,6 +76,8 @@ private:
         bool active = false;
         double readL = 0.0;       // position in memory
         double step = 1.0;        // per sample, negative for reverse
+        double stepScale = 1.0;   // what step is multiplied by each sample, for glide
+        float glide = 0.0f;
         int length = 0, age = 0;
         float taper = 1.0f;       // fraction of the grain spent fading
         float gainL = 1.0f, gainR = 1.0f;

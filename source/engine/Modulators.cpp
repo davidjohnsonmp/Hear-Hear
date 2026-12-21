@@ -208,6 +208,50 @@ float LoopEnvelope::synced (const Shape& s, double beat, double cycleBeats)
     return last = s.at ((float) phase);
 }
 
+// Onset -----------------------------------------------------------------------
+
+void Onset::reset()
+{
+    fast = slow = pulse = lastStrength = 0.0f;
+    holdOff = found = 0;
+}
+
+bool Onset::process (const float* l, const float* r, int n, float rate, float sensitivity)
+{
+    const float fastUp = 1.0f - std::exp (-1.0f / (0.0005f * rate)), fastDown = 1.0f - std::exp (-1.0f / (0.015f * rate));
+    const float slowGlide = 1.0f - std::exp (-1.0f / (0.08f * rate));
+    const float decay = std::exp (-1.0f / (0.12f * rate));
+    // Sensitive: a jump of 1.4 times is enough. Not: it takes 5.4 times.
+    const float ratio = 1.4f + 4.0f * (1.0f - std::clamp (sensitivity, 0.0f, 1.0f));
+    const int wait = (int) (0.06f * rate);
+    bool hit = false;
+    for (int i = 0; i < n; ++i)
+    {
+        const float x = std::max (std::abs (l[i]), std::abs (r != nullptr ? r[i] : l[i]));
+        fast += (x > fast ? fastUp : fastDown) * (x - fast);
+        slow += slowGlide * (fast - slow);
+        pulse *= decay;
+        if (holdOff > 0)
+            --holdOff;
+        else if (fast > 0.004f && fast > ratio * slow)
+        {
+            hit = true;
+            ++found;
+            holdOff = wait;
+            pulse = 1.0f;
+            // How hard: the jump, and how loud it got.
+            lastStrength = std::clamp (0.5f * gainToDb (fast / std::max (1.0e-6f, slow)) / 18.0f + 0.5f * (gainToDb (fast) + 40.0f) / 40.0f, 0.0f, 1.0f);
+        }
+    }
+    if (fast < 1.0e-9f)
+        fast = 0.0f;
+    if (slow < 1.0e-9f)
+        slow = 0.0f;
+    if (pulse < 1.0e-6f)
+        pulse = 0.0f;
+    return hit;
+}
+
 // Follower --------------------------------------------------------------------
 
 float Follower::process (const float* l, const float* r, int n, float rate, float attack, float release, float gainDb)

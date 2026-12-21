@@ -220,12 +220,14 @@ int main (int argc, char** argv)
                 found |= t->param() == i;
             for (auto* k : picks)
                 found |= k->param() == i;
-            if (i != hh::macro1 && i != hh::macro2)
+            // The macros are the pad; Swell is the Swell now button.
+            const bool elsewhere = i == hh::macro1 || i == hh::macro2 || i == hh::swell;
+            if (! elsewhere)
                 everyParam &= found;
-            if (! found && i != hh::macro1 && i != hh::macro2)
+            if (! found && ! elsewhere)
                 std::printf ("     no control for %s\n", hh::info (i).id);
         }
-        check (everyParam, "every setting has a control in the window (the macros are the pad)");
+        check (everyParam, "every setting has a control in the window (the macros are the pad, Swell a button)");
 
         const bool snapshots = argc >= 3 && juce::String (argv[1]) == "snapshot";
         if (snapshots)
@@ -239,6 +241,15 @@ int main (int argc, char** argv)
         for (int page = 0; page < Panel::pages; ++page)
         {
             panel.showPage (page);
+            if (snapshots && page == 5)
+            {
+                // A lively House to look at.
+                p.setValue (hh::crowd, 60.0f);
+                p.setValue (hh::keepMurmur, 1.0f);
+                p.setValue (hh::swell, 1.0f);
+                auto busy = music (1.0, 2);
+                run (p, busy);
+            }
             if (snapshots)
             {
                 const juce::File folder (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
@@ -258,6 +269,44 @@ int main (int argc, char** argv)
             }
         }
         check (panel.currentPage() == Panel::pages - 1 && p.page.load() == Panel::pages - 1, "pages switch, and the window remembers which");
+
+        // Dragging a source onto a control.
+        for (int s = 0; s < hh::modSlots; ++s)
+            p.unassign (s);
+        Tile* pitchTile = nullptr;
+        Tile* inputTile = nullptr;
+        for (auto* t : tiles)
+        {
+            if (t->param() == hh::pitch && pitchTile == nullptr)
+                pitchTile = t;
+            if (t->param() == hh::input)
+                inputTile = t;
+        }
+        const juce::DragAndDropTarget::SourceDetails lfo1 (juce::String (SourceChip::prefix) + juce::String ((int) hh::Source::lfo1), nullptr, {});
+        check (pitchTile != nullptr && pitchTile->isInterestedInDragSource (lfo1), "a control that can move takes a dragged source");
+        check (inputTile != nullptr && ! inputTile->isInterestedInDragSource (lfo1), "one that can't, doesn't");
+        if (pitchTile != nullptr)
+        {
+            pitchTile->itemDropped (lfo1);
+            pitchTile->itemDropped (lfo1);   // twice: still one route
+        }
+        const auto routes = p.slotsFor (hh::pitch);
+        check (routes.size() == 1 && juce::roundToInt (p.value (hh::mod1Src + 3 * routes[0])) == (int) hh::Source::lfo1
+                   && std::abs (p.value (hh::mod1Amt + 3 * routes[0]) - 25.0f) < 0.01f,
+               "dropping LFO 1 on Pitch routes it there at 25%, once");
+        int filled = 1;
+        for (int s = (int) hh::Source::macro1; s < (int) hh::Source::count && filled < hh::modSlots; ++s)
+            if (s != (int) hh::Source::lfo1 && p.assign ((hh::Source) s, hh::density) >= 0)
+                ++filled;
+        check (filled == hh::modSlots && p.assign (hh::Source::crowd, hh::feedback) == -1, "when all eight slots are used, a drop is refused");
+        p.unassign (routes[0]);
+        check (p.slotsFor (hh::pitch).empty(), "and a route can be taken off again");
+        p.padThrow = false;
+        juce::MemoryBlock saved;
+        p.getStateInformation (saved);
+        Processor q;
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (! q.padThrow.load() && q.page.load() == Panel::pages - 1, "the pad's throw switch and the Chamber page are remembered");
         editor->setSize (Panel::width * 3 / 2, Panel::height * 3 / 2);
         check (std::abs (p.windowScale.load() - 1.5f) < 0.01f, "the window grows and remembers its size");
     }
