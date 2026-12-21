@@ -55,7 +55,10 @@ enum P : int
     mod1Src, mod1Dst, mod1Amt, mod2Src, mod2Dst, mod2Amt, mod3Src, mod3Dst, mod3Amt,
     mod4Src, mod4Dst, mod4Amt, mod5Src, mod5Dst, mod5Amt, mod6Src, mod6Dst, mod6Amt,
     mod7Src, mod7Dst, mod7Amt, mod8Src, mod8Dst, mod8Amt,
-    // Added after 1.0 go here.
+    // Added in 1.1: playing-reactive grains, and the Commons chamber crowd.
+    glide, burst, transientSens, env1Retrigger, env2Retrigger,
+    crowd, members, murmur, rumble, calls, callType, swellRate, react, keepMurmur, swell, crowdRoom,
+    // Added after 1.1 go here.
     count
 };
 
@@ -63,8 +66,9 @@ inline constexpr int modSlots = 8;
 inline constexpr int fxSlots = 2;
 inline constexpr int envelopes = 2;   // the drawn ones
 
-enum class Source : int { none, macro1, macro2, lfo1, lfo2, env1, env2, follower, count };
-enum class Effect : int { off, filter, drive, delay, reverb, chorus, phaser, crusher, count };
+enum class Source : int { none, macro1, macro2, lfo1, lfo2, env1, env2, follower, transient, crowd, count };
+enum class Effect : int { off, filter, drive, delay, reverb, chorus, phaser, crusher, chamber, count };
+enum class Call : int { mixed, hearHear, shame, aha, ooh, answer, yeah, count };
 enum class LfoShape : int { sine, triangle, rampUp, rampDown, square, steps, drift, count };
 
 const ParamInfo& info (int p);

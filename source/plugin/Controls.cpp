@@ -181,8 +181,10 @@ void Tile::refresh (bool audioRunning)
     const bool moved = audioRunning && std::abs (m - (float) getValue()) > 1.0e-4f * (float) (getMaximum() - getMinimum());
     const float shown = moved ? (float) valueToProportionOfLength (juce::jlimit ((float) getMinimum(), (float) getMaximum(), m)) : -1.0f;
     const bool active = ! activeFunction || activeFunction();
-    if (std::abs (shown - shownModulation) > 0.002f || active != wasActive)
+    const int routes = (int) processor.slotsFor (index).size();
+    if (std::abs (shown - shownModulation) > 0.002f || active != wasActive || routes != routesShown)
     {
+        routesShown = routes;
         shownModulation = shown;
         wasActive = active;
         repaint();
@@ -201,7 +203,25 @@ void Tile::paint (juce::Graphics& g)
         g.drawRect (getLocalBounds(), 1);
     }
 
-    const juce::String t = currentTitle();
+    juce::String t = currentTitle();
+    if (amountSlot >= 0)
+    {
+        const float amount = processor.value (hh::mod1Amt + 3 * amountSlot);
+        t = SourceChip::label ((hh::Source) juce::roundToInt (processor.value (hh::mod1Src + 3 * amountSlot))) + " " + (amount > 0 ? "+" : "")
+            + juce::String (juce::roundToInt (amount)) + "%";
+    }
+    if (routesShown > 0)
+    {
+        // One small square for each source that moves this control.
+        g.setColour (black);
+        for (int k = 0; k < routesShown; ++k)
+            g.fillRect (w - 12.0f - 8.0f * (float) (k + 1) + 2.0f, 6.0f, 5.0f, 5.0f);
+    }
+    if (dropping)
+    {
+        g.setColour (black);
+        g.drawRect (getLocalBounds(), 3);
+    }
     if (row)
     {
         g.setColour (black);
@@ -254,6 +274,26 @@ void Tile::resized()
 void Tile::mouseDown (const juce::MouseEvent& e)
 {
     finishTyping (true);
+    if (e.mods.isPopupMenu())
+    {
+        ignoreGesture = true;
+        showRoutes();
+        return;
+    }
+    if (e.mods.isCommandDown())
+    {
+        const auto slots = processor.slotsFor (index);
+        if (! slots.empty())
+        {
+            // Command-drag: how far the newest source moves this control.
+            amountSlot = slots.back();
+            amountStart = processor.value (hh::mod1Amt + 3 * amountSlot);
+            processor.parameter (hh::mod1Amt + 3 * amountSlot)->beginChangeGesture();
+            ignoreGesture = true;
+            repaint();
+            return;
+        }
+    }
     ignoreGesture = e.mods.isAltDown();
     if (ignoreGesture)
         setValue (defaultValue, juce::sendNotificationSync);
@@ -263,15 +303,95 @@ void Tile::mouseDown (const juce::MouseEvent& e)
 
 void Tile::mouseDrag (const juce::MouseEvent& e)
 {
+    if (amountSlot >= 0)
+    {
+        const float moved = (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY());
+        auto* q = processor.parameter (hh::mod1Amt + 3 * amountSlot);
+        q->setValueNotifyingHost (q->convertTo0to1 (juce::jlimit (-100.0f, 100.0f, amountStart + moved * 0.5f)));
+        repaint();
+        return;
+    }
     if (! ignoreGesture)
         Slider::mouseDrag (e);
 }
 
 void Tile::mouseUp (const juce::MouseEvent& e)
 {
+    if (amountSlot >= 0)
+    {
+        processor.parameter (hh::mod1Amt + 3 * amountSlot)->endChangeGesture();
+        amountSlot = -1;
+        ignoreGesture = false;
+        repaint();
+        return;
+    }
     if (! ignoreGesture)
         Slider::mouseUp (e);
     ignoreGesture = false;
+}
+
+bool Tile::isInterestedInDragSource (const SourceDetails& d)
+{
+    return d.description.toString().startsWith (SourceChip::prefix) && hh::modDestinationIndex (index) > 0;
+}
+
+void Tile::itemDragEnter (const SourceDetails&)
+{
+    dropping = true;
+    repaint();
+}
+
+void Tile::itemDragExit (const SourceDetails&)
+{
+    dropping = false;
+    repaint();
+}
+
+void Tile::itemDropped (const SourceDetails& d)
+{
+    dropping = false;
+    const int source = d.description.toString().fromFirstOccurrenceOf (SourceChip::prefix, false, false).getIntValue();
+    processor.assign ((hh::Source) source, index);
+    routesShown = -1;
+    repaint();
+}
+
+void Tile::showRoutes()
+{
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&getLookAndFeel());
+    const auto slots = processor.slotsFor (index);
+    if (hh::modDestinationIndex (index) <= 0)
+        menu.addItem (1, "Modulation can't move this control", false);
+    else if (slots.empty())
+        menu.addItem (1, "Drag a source here from the bottom of the window", false);
+    const float amounts[] = { -100.0f, -50.0f, -25.0f, -10.0f, 10.0f, 25.0f, 50.0f, 100.0f };
+    for (int slot : slots)
+    {
+        juce::PopupMenu sub;
+        const float now = processor.value (hh::mod1Amt + 3 * slot);
+        for (size_t k = 0; k < std::size (amounts); ++k)
+            sub.addItem (100 * (slot + 1) + (int) k, (amounts[k] > 0 ? "+" : "") + juce::String (juce::roundToInt (amounts[k])) + "%", true,
+                         juce::approximatelyEqual (now, amounts[k]));
+        sub.addSeparator();
+        sub.addItem (100 * (slot + 1) + 99, "Remove");
+        const auto src = (hh::Source) juce::roundToInt (processor.value (hh::mod1Src + 3 * slot));
+        menu.addSubMenu (SourceChip::label (src) + "   " + (now > 0 ? "+" : "") + juce::String (juce::roundToInt (now)) + "%", sub);
+    }
+    juce::Component::SafePointer<Tile> self (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()).withStandardItemHeight (26),
+                        [self, amounts] (int chosen)
+                        {
+                            if (self == nullptr || chosen < 100)
+                                return;
+                            const int slot = chosen / 100 - 1, item = chosen % 100;
+                            if (item == 99)
+                                self->processor.unassign (slot);
+                            else if (item < (int) std::size (amounts))
+                                self->processor.setValue (hh::mod1Amt + 3 * slot, amounts[item]);
+                            self->routesShown = -1;
+                            self->repaint();
+                        });
 }
 
 void Tile::mouseDoubleClick (const juce::MouseEvent& e)
@@ -503,16 +623,69 @@ void XyPad::paint (juce::Graphics& g)
 void XyPad::moveTo (juce::Point<float> at)
 {
     const auto area = padArea();
-    processor.parameter (hh::macro1)->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, (at.x - area.getX()) / area.getWidth()));
-    processor.parameter (hh::macro2)->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, (area.getBottom() - at.y) / area.getHeight()));
+    const juce::Point<float> p { juce::jlimit (0.0f, 1.0f, (at.x - area.getX()) / area.getWidth()),
+                                 juce::jlimit (0.0f, 1.0f, (area.getBottom() - at.y) / area.getHeight()) };
+    // Follow how fast the dot is moving, for a throw when it is let go.
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const float dt = (float) (now - lastTime);
+    if (lastTime > 0.0 && dt > 0.001f && dt < 0.25f)
+        velocity = velocity * 0.5f + ((p - lastAt) / dt) * 0.5f;
+    else
+        velocity = {};
+    lastAt = p;
+    lastTime = now;
+    processor.parameter (hh::macro1)->setValueNotifyingHost (p.x);
+    processor.parameter (hh::macro2)->setValueNotifyingHost (p.y);
     refresh();
+}
+
+void XyPad::stopDrift()
+{
+    if (! throwing)
+        return;
+    throwing = false;
+    processor.parameter (hh::macro1)->endChangeGesture();
+    processor.parameter (hh::macro2)->endChangeGesture();
+}
+
+void XyPad::drift (float seconds)
+{
+    if (! throwing)
+        return;
+    juce::Point<float> p { processor.value (hh::macro1) * 0.01f, processor.value (hh::macro2) * 0.01f };
+    p += velocity * seconds;
+    // Bounce off the edges, losing a little each time.
+    if (p.x < 0.0f || p.x > 1.0f)
+    {
+        velocity.x = -velocity.x * 0.8f;
+        p.x = juce::jlimit (0.0f, 1.0f, p.x);
+    }
+    if (p.y < 0.0f || p.y > 1.0f)
+    {
+        velocity.y = -velocity.y * 0.8f;
+        p.y = juce::jlimit (0.0f, 1.0f, p.y);
+    }
+    velocity *= std::pow (0.16f, seconds);   // slows to a stop over a couple of seconds
+    processor.parameter (hh::macro1)->setValueNotifyingHost (p.x);
+    processor.parameter (hh::macro2)->setValueNotifyingHost (p.y);
+    if (velocity.getDistanceFromOrigin() < 0.02f)
+        stopDrift();
+    if (isShowing())
+        refresh();
 }
 
 void XyPad::mouseDown (const juce::MouseEvent& e)
 {
+    const bool wasThrowing = throwing;
+    throwing = false;   // catch it; the gestures it began carry on into this drag
     dragging = true;
-    processor.parameter (hh::macro1)->beginChangeGesture();
-    processor.parameter (hh::macro2)->beginChangeGesture();
+    lastTime = 0.0;
+    velocity = {};
+    if (! wasThrowing)
+    {
+        processor.parameter (hh::macro1)->beginChangeGesture();
+        processor.parameter (hh::macro2)->beginChangeGesture();
+    }
     moveTo (e.position);
 }
 
@@ -521,16 +694,169 @@ void XyPad::mouseDrag (const juce::MouseEvent& e) { moveTo (e.position); }
 void XyPad::mouseUp (const juce::MouseEvent&)
 {
     dragging = false;
-    processor.parameter (hh::macro1)->endChangeGesture();
-    processor.parameter (hh::macro2)->endChangeGesture();
+    const double since = juce::Time::getMillisecondCounterHiRes() * 0.001 - lastTime;
+    if (processor.padThrow.load() && since < 0.08 && velocity.getDistanceFromOrigin() > 0.25f)
+    {
+        velocity = velocity * 0.8f;
+        throwing = true;   // the gestures stay open until it settles
+    }
+    else
+    {
+        processor.parameter (hh::macro1)->endChangeGesture();
+        processor.parameter (hh::macro2)->endChangeGesture();
+    }
     repaint();
 }
 
 void XyPad::mouseDoubleClick (const juce::MouseEvent&)
 {
+    stopDrift();
     processor.setValue (hh::macro1, 0.0f);
     processor.setValue (hh::macro2, 0.0f);
     refresh();
+}
+
+// SourceChip ------------------------------------------------------------------
+
+SourceChip::SourceChip (const Processor& p, hh::Source s) : processor (p), source (s)
+{
+    setTitle (label (s));
+    setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    setTooltip ("Drag onto a control to have " + label (s) + " move it. Right-click a control to change how far, or Command-drag it.");
+}
+
+juce::String SourceChip::label (hh::Source s)
+{
+    switch (s)
+    {
+        case hh::Source::macro1: return "Macro 1";
+        case hh::Source::macro2: return "Macro 2";
+        case hh::Source::lfo1: return "LFO 1";
+        case hh::Source::lfo2: return "LFO 2";
+        case hh::Source::env1: return "Env 1";
+        case hh::Source::env2: return "Env 2";
+        case hh::Source::follower: return "Follower";
+        case hh::Source::transient: return "Transient";
+        case hh::Source::crowd: return "Crowd";
+        case hh::Source::none:
+        case hh::Source::count: break;
+    }
+    return "None";
+}
+
+void SourceChip::refresh()
+{
+    float v = processor.display().source[(size_t) source].load (std::memory_order_relaxed);
+    if (source == hh::Source::lfo1 || source == hh::Source::lfo2)
+        v = 0.5f + 0.5f * v;
+    v = juce::jlimit (0.0f, 1.0f, v);
+    if (std::abs (v - shown) > 0.01f)
+    {
+        shown = v;
+        repaint();
+    }
+}
+
+void SourceChip::paint (juce::Graphics& g)
+{
+    const auto area = getLocalBounds().toFloat();
+    g.setColour (isMouseOverOrDragging() ? juce::Colour (0xffeaeaea) : box);
+    g.fillRect (area);
+    g.setColour (black);
+    text (g, label (source), area.withTrimmedBottom (3.0f), font (14.0f, true), juce::Justification::centred);
+    g.fillRect (area.getX(), area.getBottom() - 3.0f, area.getWidth() * juce::jmax (0.0f, shown), 3.0f);
+}
+
+void SourceChip::mouseDrag (const juce::MouseEvent&)
+{
+    if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+        if (! container->isDragAndDropActive())
+            container->startDragging (juce::String (prefix) + juce::String ((int) source), this);
+}
+
+// CrowdView -------------------------------------------------------------------
+
+CrowdView::CrowdView (const Processor& p) : processor (p)
+{
+    setInterceptsMouseClicks (false, false);
+    setTitle ("The House");
+}
+
+namespace
+{
+juce::Rectangle<float> floorOf (juce::Rectangle<float> bounds) { return bounds.reduced (60.0f, 0.0f).withTrimmedTop (40.0f).withTrimmedBottom (14.0f); }
+} // namespace
+
+void CrowdView::refresh()
+{
+    const auto& d = processor.display();
+    const int frame = d.frames.load (std::memory_order_acquire);
+    if (frame == lastFrame)
+    {
+        if (++idle == 15)
+        {
+            dots.clear();
+            talking = calling = 0;
+            repaint();
+        }
+        return;
+    }
+    lastFrame = frame;
+    idle = 0;
+    const auto area = floorOf (getLocalBounds().toFloat());
+    const float rowHeight = area.getHeight() * 0.075f, middle = area.getCentreY();
+    dots.clear();
+    talking = calling = 0;
+    const int count = d.memberCount.load (std::memory_order_acquire);
+    for (int m = 0; m < count; ++m)
+    {
+        const auto& member = d.member[(size_t) m];
+        const float level = member.level.load (std::memory_order_relaxed);
+        const bool isCalling = member.calling.load (std::memory_order_relaxed);
+        (isCalling ? calling : talking) += 1;
+        const int side = member.side.load (std::memory_order_relaxed), row = member.row.load (std::memory_order_relaxed);
+        // Seen from the Bar, the left-hand benches are at the top.
+        const float y = middle + (float) side * (area.getHeight() * 0.18f + rowHeight * (float) row + rowHeight * 0.5f);
+        const float x = area.getX() + area.getWidth() * member.x.load (std::memory_order_relaxed);
+        dots.push_back ({ x, y, (isCalling ? 8.0f : 4.0f) + 8.0f * juce::jlimit (0.0f, 1.0f, level), isCalling });
+    }
+    repaint();
+}
+
+void CrowdView::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    g.setColour (box);
+    g.fillRect (bounds);
+    g.setColour (black);
+    text (g, "The House", { 18.0f, 10.0f, 200.0f, 22.0f }, font (17.0f, true), juce::Justification::centredLeft);
+    g.setColour (grey);
+    text (g, juce::String (talking) + " talking, " + juce::String (calling) + " calling out", { bounds.getWidth() - 318.0f, 10.0f, 300.0f, 22.0f },
+          font (15.0f), juce::Justification::centredRight);
+
+    const auto area = floorOf (bounds);
+    const float rowHeight = area.getHeight() * 0.075f, middle = area.getCentreY();
+    // Five rows of benches either side of the floor, and the Table in the middle.
+    g.setColour (rule);
+    for (int side : { -1, 1 })
+        for (int row = 0; row < 5; ++row)
+        {
+            const float y = middle + (float) side * (area.getHeight() * 0.18f + rowHeight * (float) row + rowHeight * 0.5f);
+            g.fillRect (area.getX(), y - 0.5f, area.getWidth(), 1.0f);
+        }
+    g.drawRect (juce::Rectangle<float> (area.getWidth() * 0.16f, area.getHeight() * 0.14f).withCentre ({ area.getX() + area.getWidth() * 0.62f, middle }), 1.0f);
+    g.fillRect (juce::Rectangle<float> (14.0f, 14.0f).withCentre ({ area.getRight() + 26.0f, middle }));
+    g.setColour (grey);
+    text (g, "Bar", { 12.0f, middle - 10.0f, 44.0f, 20.0f }, font (13.5f), juce::Justification::centred);
+    text (g, "Chair", { area.getRight() + 4.0f, middle + 10.0f, 46.0f, 20.0f }, font (13.5f), juce::Justification::centred);
+    text (g, "Table", { area.getX() + area.getWidth() * 0.62f - 40.0f, middle - 10.0f, 80.0f, 20.0f }, font (13.5f), juce::Justification::centred);
+
+    for (const auto& d : dots)
+    {
+        const auto r = juce::Rectangle<float> (d.size, d.size).withCentre ({ d.x, d.y });
+        g.setColour (d.calling ? black : grey);
+        g.fillRect (r);
+    }
 }
 
 // GrainCloud ----------------------------------------------------------------
@@ -677,8 +1003,8 @@ void EnvelopeEditor::paint (juce::Graphics& g)
     g.setColour (black);
     text (g, "Envelope " + juce::String (which + 1), { 14.0f, 8.0f, 200.0f, 20.0f }, font (15.5f, true), juce::Justification::centredLeft);
     g.setColour (grey);
-    text (g, "click to add, double-click to remove, drag a line to bend it",
-          { 160.0f, 8.0f, bounds.getWidth() - 174.0f, 20.0f }, font (13.5f), juce::Justification::centredRight);
+    text (g, "click to add, double-click to remove, drag to bend",
+          { 120.0f, 8.0f, bounds.getWidth() - 134.0f, 20.0f }, font (13.5f), juce::Justification::centredRight);
 
     const auto a = plot();
     g.setColour (rule);

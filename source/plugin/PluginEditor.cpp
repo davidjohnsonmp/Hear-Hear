@@ -7,7 +7,8 @@ using namespace ui;
 
 namespace
 {
-const char* const pageNames[Panel::pages] = { "Play", "Grains", "Effects", "Motion", "Routing" };
+const char* const pageNames[Panel::pages] = { "Play", "Grains", "Effects", "Motion", "Routing", "Chamber" };
+constexpr int chipY = 646;   // the strip of sources along the bottom
 constexpr int top = 124;   // where a page's content starts
 
 const char* tipFor (int p)
@@ -39,6 +40,22 @@ const char* tipFor (int p)
         case hh::followAttack: return "How fast the follower rises when you play louder.";
         case hh::followRelease: return "How fast the follower falls when you play softer.";
         case hh::followGain: return "Turns the follower up, so quieter playing still moves it.";
+        case hh::glide: return "Slides each grain up or down by this much as it plays.";
+        case hh::burst: return "Starts extra grains at once on each note you pick or word you sing.";
+        case hh::transientSens: return "How easily a note's start counts as a transient. Higher catches softer notes.";
+        case hh::env1Retrigger:
+        case hh::env2Retrigger: return "Start the envelope again from the beginning on every transient.";
+        case hh::crowd: return "How loud the House is. At 0% there is no crowd.";
+        case hh::members: return "How many members are in: more voices, and a thicker murmur.";
+        case hh::murmur: return "Members talking among themselves. Rises as you play harder.";
+        case hh::rumble: return "Benches, feet and papers.";
+        case hh::calls: return "How loud the calls are when the House swells.";
+        case hh::callType: return "What the House calls out. Mixed picks one each time, and the other side may answer back.";
+        case hh::swellRate: return "How often the House swells on its own, each minute.";
+        case hh::react: return "How much your playing stirs the House: louder playing livens it, hard accents set off calls.";
+        case hh::keepMurmur: return "Keep the House talking when you stop playing. Off, it falls quiet a few seconds after you stop.";
+        case hh::swell: return "Each time this switches on, the House calls out. Automate it to put calls where you want them.";
+        case hh::crowdRoom: return "Close and dry, or far back in the chamber.";
         default: return "";
     }
 }
@@ -63,7 +80,7 @@ Pick& Panel::pick (int param, juce::String title, bool compact, bool withTitle)
 }
 
 Panel::Panel (Processor& p)
-    : processor (p), pad (p), cloud (p), cloudBelow (p), envelope1 (p, 0), envelope2 (p, 1), tips (this, 600)
+    : processor (p), pad (p), cloud (p), cloudBelow (p), envelope1 (p, 0), envelope2 (p, 1), house (p), tips (this, 600)
 {
     setLookAndFeel (&look);
     tips.setLookAndFeel (&look);
@@ -103,7 +120,13 @@ Panel::Panel (Processor& p)
     for (int param : { hh::grainSize, hh::density, hh::pitch, hh::feedback, hh::position, hh::reverse, hh::mix })
         onPage[0].push_back (&tile (param));
     onPage[0].push_back (&pick (hh::freeze, {}, true));
-    pad.setTooltip ("Drag to move Macro 1 (left to right) and Macro 2 (bottom to top). Double-click to go back to the corner.");
+    pad.setTooltip ("Drag to move Macro 1 (left to right) and Macro 2 (bottom to top). Flick and let go to throw it. Double-click to go back to the corner.");
+    throwPad.setClickingTogglesState (true);
+    throwPad.setToggleState (processor.padThrow.load(), juce::dontSendNotification);
+    throwPad.onClick = [this] { processor.padThrow = throwPad.getToggleState(); };
+    throwPad.setTooltip ("On: flick the pad and let go, and the dot drifts on and settles. Off: it stays where you let go.");
+    addChildComponent (throwPad);
+    onPage[0].push_back (&throwPad);
 
     // Grains: everything about them.
     onPage[1].push_back (&tile (hh::grainSize));
@@ -119,8 +142,10 @@ Panel::Panel (Processor& p)
     for (int param : { hh::shape, hh::stereo, hh::feedback })
         onPage[1].push_back (&tile (param));
     onPage[1].push_back (&pick (hh::freeze));
-    for (int param : { hh::grainLowCut, hh::grainHighCut })
-        onPage[1].push_back (&tile (param));
+    onPage[1].push_back (&tile (hh::grainLowCut, "Low Cut"));
+    onPage[1].push_back (&tile (hh::grainHighCut, "High Cut"));
+    onPage[1].push_back (&tile (hh::glide, "Glide"));
+    onPage[1].push_back (&tile (hh::burst));
     addChildComponent (cloudBelow);
     onPage[1].push_back (&cloudBelow);
 
@@ -167,6 +192,7 @@ Panel::Panel (Processor& p)
         onPage[3].push_back (&rate);
         onPage[3].push_back (&pick (base + 1, "Sync"));
         onPage[3].push_back (&pick (base + 2, "Length"));
+        onPage[3].push_back (&pick (k == 0 ? hh::env1Retrigger : hh::env2Retrigger, "Retrigger"));
     }
     for (int k = 0; k < 2; ++k)
     {
@@ -180,8 +206,8 @@ Panel::Panel (Processor& p)
         onPage[3].push_back (&pick (base + 2, "Sync"));
         onPage[3].push_back (&pick (base + 3, "Length"));
     }
-    for (int param : { hh::followAttack, hh::followRelease, hh::followGain })
-        onPage[3].push_back (&tile (param));
+    for (int param : { hh::followAttack, hh::followRelease, hh::followGain, hh::transientSens })
+        onPage[3].push_back (&tile (param, param == hh::transientSens ? juce::String ("Sensitivity") : juce::String()));
 
     // Routing: eight slots, each a source, a target and an amount.
     for (int s = 0; s < hh::modSlots; ++s)
@@ -206,6 +232,32 @@ Panel::Panel (Processor& p)
         auto& amount = tile (base + 2, "Amount");
         amount.setTooltip ("How far the source moves the target, and which way. 100% can sweep the whole range.");
         onPage[4].push_back (&amount);
+    }
+
+    // Chamber: the House of Commons, approximately.
+    addChildComponent (house);
+    onPage[5].push_back (&house);
+    for (int param : { hh::crowd, hh::members, hh::murmur, hh::rumble, hh::calls })
+        onPage[5].push_back (&tile (param));
+    onPage[5].push_back (&pick (hh::callType));
+    for (int param : { hh::swellRate, hh::react, hh::crowdRoom })
+        onPage[5].push_back (&tile (param));
+    onPage[5].push_back (&pick (hh::keepMurmur));
+    swellNow.setTooltip ("The House calls out now. The Swell parameter does the same from automation.");
+    swellNow.onClick = [this]
+    {
+        processor.setValue (hh::swell, 1.0f);
+        juce::Component::SafePointer<Panel> self (this);
+        juce::Timer::callAfterDelay (150, [self] { if (self != nullptr) self->processor.setValue (hh::swell, 0.0f); });
+    };
+    addChildComponent (swellNow);
+    onPage[5].push_back (&swellNow);
+
+    // Along the bottom of every page: the sources, to drag onto any control.
+    for (int s = 1; s < (int) hh::Source::count; ++s)
+    {
+        chips.push_back (std::make_unique<SourceChip> (processor, (hh::Source) s));
+        addAndMakeVisible (*chips.back());
     }
 
     setSize (width, height);
@@ -236,6 +288,11 @@ void Panel::showPage (int index)
 
 void Panel::timerCallback()
 {
+    pad.drift (1.0f / 30.0f);
+    for (auto& chip : chips)
+        chip->refresh();
+    if (page == 5)
+        house.refresh();
     const int frame = processor.display().frames.load (std::memory_order_acquire);
     quietTicks = frame == lastFrame ? quietTicks + 1 : 0;
     lastFrame = frame;
@@ -261,7 +318,7 @@ void Panel::timerCallback()
         envelope1.refresh();
         envelope2.refresh();
     }
-    if (page == 4)
+    if (page == 4 || page == 3 || page == 5)
         for (auto& p : picks)
             if (p->isVisible() && p->extraPaint)
                 p->repaint();
@@ -283,7 +340,7 @@ void Panel::showPresets()
     juce::PopupMenu menu;
     menu.setLookAndFeel (&look);
     const auto& list = hh::factoryPresets();
-    for (const char* group : { "Guitar", "Vocal", "Texture", "Rhythm" })
+    for (const char* group : { "Guitar", "Vocal", "Texture", "Rhythm", "Chamber" })
     {
         menu.addSectionHeader (group);
         for (size_t i = 0; i < list.size(); ++i)
@@ -360,7 +417,7 @@ void Panel::paint (juce::Graphics& g)
         g.setColour (grey);
         text (g, padText1, { 150.0f, 528.0f, 238.0f, 20.0f }, font (15.0f), juce::Justification::centredLeft);
         text (g, padText2, { 150.0f, 552.0f, 238.0f, 20.0f }, font (15.0f), juce::Justification::centredLeft);
-        text (g, "Change what the pad moves on Routing.", { 28.0f, 584.0f, 360.0f, 20.0f }, font (14.0f), juce::Justification::centredLeft);
+        text (g, "Change these on Routing.", { 28.0f, 584.0f, 255.0f, 20.0f }, font (14.0f), juce::Justification::centredLeft);
     }
     else if (page == 2)
     {
@@ -375,6 +432,13 @@ void Panel::paint (juce::Graphics& g)
     {
         label ("LFOs", 28.0f, 402.0f);
         label ("Follower: how loud you play", 28.0f, 510.0f);
+        label ("Transient: where each note starts", 516.0f, 510.0f);
+    }
+    else if (page == 5)
+    {
+        g.setColour (grey);
+        text (g, "Synthesised, not recorded: an approximation of a busy sitting. The crowd comes in after Mix, before the Master section.",
+              { 28.0f, (float) top + 476.0f, 944.0f, 20.0f }, font (15.0f), juce::Justification::centredLeft);
     }
     else if (page == 4)
     {
@@ -385,6 +449,10 @@ void Panel::paint (juce::Graphics& g)
         for (int s = 0; s < hh::modSlots; ++s)
             text (g, juce::String (s + 1), { 28.0f, (float) (top + 20 + s * 58), 36.0f, 46.0f }, font (20.0f, true), juce::Justification::centredLeft);
     }
+    g.setColour (rule);
+    g.fillRect (28.0f, (float) chipY - 12.0f, 944.0f, 1.0f);
+    g.setColour (grey);
+    text (g, "DRAG ONTO A CONTROL", { 28.0f, (float) chipY, 190.0f, 30.0f }, spaced (12.5f, true, 0.12f), juce::Justification::centredLeft);
 }
 
 void Panel::layoutTiles (std::vector<juce::Component*> items, int x, int y, int columns, int w, int h, int gapX, int gapY)
@@ -402,6 +470,8 @@ void Panel::resized()
     next.setBounds (width - 28 - 36, 19, 36, 36);
     for (int i = 0; i < pages; ++i)
         tabs[(size_t) i].setBounds (28 + i * 112, 72, 113, 34);
+    for (size_t k = 0; k < chips.size(); ++k)
+        chips[k]->setBounds (220 + (int) k * 84, chipY, 80, 30);
     bypass.setBounds (width - 28 - 92, 72, 92, 34);
     lockMix.setBounds (width - 28 - 92 - 10 - 118, 72, 118, 34);
 
@@ -410,11 +480,12 @@ void Panel::resized()
     pad.setBounds (28, top, 360, 380);
     cloud.setBounds (408, top, 564, 258);
     layoutTiles ({ play.begin() + 2, play.begin() + 6 }, 408, top + 270, 4, 134, 92, 9, 12);
-    layoutTiles ({ play.begin() + 6, play.end() }, 408, top + 374, 4, 134, 92, 9, 12);
+    layoutTiles ({ play.begin() + 6, play.begin() + 10 }, 408, top + 374, 4, 134, 92, 9, 12);
+    throwPad.setBounds (290, top + 455, 98, 30);
 
-    // Grains: six across, three down, the grains underneath.
+    // Grains: seven across, three down, the grains underneath.
     auto& grains = onPage[1];
-    layoutTiles ({ grains.begin(), grains.end() - 1 }, 28, top, 6, 148, 92, 11, 12);
+    layoutTiles ({ grains.begin(), grains.end() - 1 }, 28, top, 7, 126, 92, 10, 12);
     cloudBelow.setBounds (28, top + 3 * 104, 944, 192);
 
     // Effects
@@ -425,12 +496,13 @@ void Panel::resized()
 
     // Motion
     auto& motion = onPage[3];
-    envelope1.setBounds (28, top, 584, 126);
-    envelope2.setBounds (28, top + 138, 584, 126);
-    layoutTiles ({ motion.begin() + 2, motion.begin() + 5 }, 624, top + 17, 3, 110, 92, 7, 0);
-    layoutTiles ({ motion.begin() + 5, motion.begin() + 8 }, 624, top + 155, 3, 110, 92, 7, 0);
-    layoutTiles ({ motion.begin() + 8, motion.begin() + 16 }, 28, 422, 8, 112, 80, 7, 0);
-    layoutTiles ({ motion.begin() + 16, motion.end() }, 28, 530, 3, 148, 80, 11, 0);
+    envelope1.setBounds (28, top, 470, 126);
+    envelope2.setBounds (28, top + 138, 470, 126);
+    layoutTiles ({ motion.begin() + 2, motion.begin() + 6 }, 510, top + 17, 4, 112, 92, 4, 0);
+    layoutTiles ({ motion.begin() + 6, motion.begin() + 10 }, 510, top + 155, 4, 112, 92, 4, 0);
+    layoutTiles ({ motion.begin() + 10, motion.begin() + 18 }, 28, 422, 8, 112, 80, 7, 0);
+    layoutTiles ({ motion.begin() + 18, motion.begin() + 21 }, 28, 530, 3, 148, 80, 11, 0);
+    motion[21]->setBounds (516, 530, 148, 80);
 
     // Routing
     auto& routing = onPage[4];
@@ -441,6 +513,13 @@ void Panel::resized()
         routing[(size_t) (3 * s + 1)]->setBounds (334, y, 310, 46);
         routing[(size_t) (3 * s + 2)]->setBounds (654, y, 318, 46);
     }
+
+    // Chamber
+    auto& chamber = onPage[5];
+    house.setBounds (28, top, 944, 240);
+    layoutTiles ({ chamber.begin() + 1, chamber.begin() + 7 }, 28, top + 254, 6, 148, 92, 11, 0);
+    layoutTiles ({ chamber.begin() + 7, chamber.begin() + 11 }, 28, top + 360, 6, 148, 92, 11, 0);
+    swellNow.setBounds (28 + 4 * 159, top + 360, 148, 92);
 }
 
 // Editor --------------------------------------------------------------------

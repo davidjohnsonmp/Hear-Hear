@@ -60,10 +60,28 @@ public:
     float synced (const Shape&, double beat, double cycleBeats);
     float value() const { return last; }
     double position() const { return phase; }
+    void restart() { phase = 0.0; }
 
 private:
     double phase = 0.0;
     float last = 0.0f;
+};
+
+// Finds the start of each note or syllable: a fast level jumping well above a slow one.
+// value() is a pulse that leaps to 1 on each and dies away over about a tenth of a second.
+class Onset
+{
+public:
+    void reset();
+    // sensitivity 0..1. Returns true if a note started in the block.
+    bool process (const float* l, const float* r, int n, float rate, float sensitivity);
+    float value() const { return pulse; }
+    float strength() const { return lastStrength; }   // 0..1, how hard the last one hit
+    int count() const { return found; }
+
+private:
+    float fast = 0.0f, slow = 0.0f, pulse = 0.0f, lastStrength = 0.0f;
+    int holdOff = 0, found = 0;
 };
 
 class Follower

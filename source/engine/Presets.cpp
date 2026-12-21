@@ -125,6 +125,48 @@ const std::vector<Preset>& factoryPresets()
         { "Pulse Pitch Steps", "Rhythm",
           "sync 1\ndivision 1/16\nsize 110\nshape 70\njitter 0\nposition 30\nspray 0\nscale Minor\nmix 50\nlfo1Shape Steps\nlfo1Sync 1\nlfo1Division 1/8\n"
           "mod1Src LFO 1\nmod1Dst Pitch\nmod1Amt 15\nmod2Src Macro 1\nmod2Dst Pitch Spread\nmod2Amt 30\nmod3Src Macro 2\nmod3Dst Feedback\nmod3Amt 50\n" },
+        { "Picked Sparks", "Rhythm",
+          "size 90\ndensity 6\nshape 40\nposition 10\nspray 30\nstereo 90\nburst 60\nglide 12\nscale Free\nmix 45\ntransientSens 60\n"
+          "env1Retrigger 1\nenv1Sync 1\nenv1Division 1/4\nenvelope1Shape 0,1,-0.6 1,0,0\n"
+          "fx2Type Delay\nfx2A 55\nfx2B 35\nfx2C 100\nfx2Mix 30\n"
+          "mod1Src Envelope 1\nmod1Dst Density\nmod1Amt 45\nmod2Src Macro 1\nmod2Dst Grain Glide\nmod2Amt -50\nmod3Src Macro 2\nmod3Dst Burst\nmod3Amt 40\n" },
+
+        // Chamber: the House of Commons, synthesised ------------------------
+        { "Government Benches", "Chamber",
+          "size 350\ndensity 14\nshape 10\nstereo 70\nfeedback 20\nmix 40\n"
+          "fx2Type Chamber\nfx2A 45\nfx2B 30\nfx2C 60\nfx2Mix 45\n"
+          "crowd 55\ncallType Hear, hear\nreact 75\nswellRate 1\n"
+          "mod1Src Macro 1\nmod1Dst Crowd\nmod1Amt 40\nmod2Src Macro 2\nmod2Dst Effect 2 Mix\nmod2Amt 45\nmod3Src Crowd\nmod3Dst Feedback\nmod3Amt 30\n" },
+        { "Division Bell Swell", "Chamber",
+          "size 800\ndensity 10\nshape 0\nposition 300\nspray 500\nstereo 100\nfeedback 40\nmix 55\n"
+          "fx1Type Chamber\nfx1A 75\nfx1B 70\nfx1C 30\nfx1Mix 55\n"
+          "crowd 60\nmembers 650\nswellRate 6\nreact 50\nkeepMurmur 1\ncrowdRoom 70\n"
+          "mod1Src Crowd\nmod1Dst Mix\nmod1Amt 25\nmod2Src Macro 1\nmod2Dst Swell Rate\nmod2Amt 50\nmod3Src Macro 2\nmod3Dst Distance\nmod3Amt -50\n" },
+        { "Order Paper Waves", "Chamber",
+          "sync 1\ndivision 1/16\nsize 70\nshape 80\njitter 10\nspray 60\nstereo 80\nburst 50\nmix 45\n"
+          "fx1Type Chamber\nfx1A 30\nfx1B 20\nfx1C 80\nfx1Mix 35\n"
+          "crowd 50\nrumble 90\nmurmur 50\ncalls 40\nreact 80\n"
+          "mod1Src Transient\nmod1Dst Reverse\nmod1Amt 60\nmod2Src Macro 1\nmod2Dst Rumble\nmod2Amt 40\nmod3Src Macro 2\nmod3Dst Burst\nmod3Amt 50\n" },
+        { "Shame Chorus", "Chamber",
+          "size 200\ndensity 18\npitchSpread 5\nscale Minor chord\nshape 20\nstereo 80\nmix 40\n"
+          "fx2Type Chamber\nfx2A 50\nfx2B 40\nfx2C 70\nfx2Mix 40\n"
+          "crowd 60\ncallType Shame\ncalls 75\nreact 95\nswellRate 0\n"
+          "mod1Src Crowd\nmod1Dst Pitch Spread\nmod1Amt 30\nmod2Src Macro 1\nmod2Dst Calls\nmod2Amt 25\nmod3Src Macro 2\nmod3Dst Feedback\nmod3Amt 50\n" },
+        { "Mocking Ooh", "Chamber",
+          "size 500\ndensity 16\nshape 0\nglide 7\nscale Free\nstereo 90\nfeedback 25\nmix 45\n"
+          "fx2Type Chamber\nfx2A 60\nfx2B 50\nfx2C 50\nfx2Mix 45\n"
+          "crowd 55\ncallType Ooh\nswellRate 3\nreact 60\n"
+          "mod1Src Crowd\nmod1Dst Grain Glide\nmod1Amt 30\nmod2Src Macro 1\nmod2Dst Grain Glide\nmod2Amt -60\nmod3Src Macro 2\nmod3Dst Crowd\nmod3Amt 40\n" },
+        { "Answer The Question", "Chamber",
+          "sync 1\ndivision 1/8\nsize 150\nshape 70\njitter 0\nposition 0\nspray 20\nburst 40\nglide -5\nmix 50\n"
+          "fx1Type Drive\nfx1A 25\nfx1B 50\nfx1C 0\nfx1Mix 40\nfx2Type Chamber\nfx2A 40\nfx2B 30\nfx2C 70\nfx2Mix 35\n"
+          "crowd 60\ncallType Answer the question\ncalls 90\nreact 100\nswellRate 2\n"
+          "mod1Src Transient\nmod1Dst Pitch Spread\nmod1Amt 30\nmod2Src Macro 1\nmod2Dst Burst\nmod2Amt 50\nmod3Src Macro 2\nmod3Dst Calls\nmod3Amt 10\npitchSpread 5\n" },
+        { "Late Night Sitting", "Chamber",
+          "size 900\ndensity 6\nshape 0\nposition 500\nspray 800\nstereo 100\nfeedback 35\nmix 50\nhighCut 9000\n"
+          "fx2Type Chamber\nfx2A 85\nfx2B 90\nfx2C 10\nfx2Mix 55\n"
+          "crowd 35\nmembers 60\nkeepMurmur 1\nmurmur 50\nrumble 30\ncalls 30\nswellRate 1\ncrowdRoom 80\nreact 30\n"
+          "lfo1Shape Drift\nlfo1Rate 0.1\nmod1Src LFO 1\nmod1Dst Murmur\nmod1Amt 30\nmod2Src Macro 1\nmod2Dst Crowd\nmod2Amt 40\nmod3Src Macro 2\nmod3Dst Effect 2 A\nmod3Amt -40\n" },
     };
     return list;
 }

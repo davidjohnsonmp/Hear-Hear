@@ -219,6 +219,19 @@ void Processor::render (juce::AudioBuffer<float>& buffer, bool forceBypass)
         d.backwards.store (view[(size_t) g].backwards, std::memory_order_relaxed);
     }
     shown.grainCount.store (count, std::memory_order_release);
+    std::array<hh::Crowd::View, Display::crowdDots> members {};
+    const int seen = engine.crowdView (members.data(), Display::crowdDots);
+    for (int m = 0; m < seen; ++m)
+    {
+        auto& d = shown.member[(size_t) m];
+        d.x.store (members[(size_t) m].x, std::memory_order_relaxed);
+        d.level.store (members[(size_t) m].level, std::memory_order_relaxed);
+        d.side.store (members[(size_t) m].side, std::memory_order_relaxed);
+        d.row.store (members[(size_t) m].row, std::memory_order_relaxed);
+        d.calling.store (members[(size_t) m].calling, std::memory_order_relaxed);
+    }
+    shown.memberCount.store (seen, std::memory_order_release);
+    shown.swells.store (engine.swells(), std::memory_order_relaxed);
     float outPeak = 0.0f;
     for (int c = 0; c < channels; ++c)
         outPeak = juce::jmax (outPeak, buffer.getMagnitude (c, 0, total));
@@ -282,6 +295,51 @@ juce::String Processor::currentSettings() const
     return "# Hear Hear preset\n" + juce::String (writer.toText());
 }
 
+// Modulation by dragging ---------------------------------------------------------
+
+int Processor::assign (hh::Source source, int param, float amount)
+{
+    const int destination = hh::modDestinationIndex (param);
+    if (destination <= 0 || source == hh::Source::none || (int) source >= (int) hh::Source::count)
+        return -1;
+    int slot = -1;
+    for (int s = 0; s < hh::modSlots && slot < 0; ++s)
+        if (juce::roundToInt (value (hh::mod1Src + 3 * s)) == (int) source && juce::roundToInt (value (hh::mod1Dst + 3 * s)) == destination)
+            slot = s;   // already joined: leave the amount as it is
+    if (slot >= 0)
+        return slot;
+    for (int s = 0; s < hh::modSlots && slot < 0; ++s)
+        if (juce::roundToInt (value (hh::mod1Src + 3 * s)) == 0 || juce::roundToInt (value (hh::mod1Dst + 3 * s)) == 0)
+            slot = s;
+    if (slot < 0)
+        return -1;
+    setValue (hh::mod1Src + 3 * slot, (float) source);
+    setValue (hh::mod1Dst + 3 * slot, (float) destination);
+    setValue (hh::mod1Amt + 3 * slot, amount);
+    return slot;
+}
+
+void Processor::unassign (int slot)
+{
+    if (! juce::isPositiveAndBelow (slot, hh::modSlots))
+        return;
+    setValue (hh::mod1Src + 3 * slot, 0.0f);
+    setValue (hh::mod1Dst + 3 * slot, 0.0f);
+    setValue (hh::mod1Amt + 3 * slot, 0.0f);
+}
+
+std::vector<int> Processor::slotsFor (int param) const
+{
+    std::vector<int> found;
+    const int destination = hh::modDestinationIndex (param);
+    if (destination <= 0)
+        return found;
+    for (int s = 0; s < hh::modSlots; ++s)
+        if (juce::roundToInt (value (hh::mod1Dst + 3 * s)) == destination && juce::roundToInt (value (hh::mod1Src + 3 * s)) > 0)
+            found.push_back (s);
+    return found;
+}
+
 // State -----------------------------------------------------------------------
 
 void Processor::getStateInformation (juce::MemoryBlock& destination)
@@ -292,6 +350,7 @@ void Processor::getStateInformation (juce::MemoryBlock& destination)
     tree.setProperty ("preset", presetLabel, nullptr);
     tree.setProperty ("presetIndex", currentPreset, nullptr);
     tree.setProperty ("lockMix", lockMix.load(), nullptr);
+    tree.setProperty ("padThrow", padThrow.load(), nullptr);
     tree.setProperty ("windowScale", windowScale.load(), nullptr);
     tree.setProperty ("page", page.load(), nullptr);
     if (const auto xml = tree.createXml())
@@ -321,8 +380,9 @@ void Processor::setStateInformation (const void* data, int size)
     presetLabel = tree.getProperty ("preset", "").toString();
     currentPreset = (int) tree.getProperty ("presetIndex", -1);
     lockMix = (bool) tree.getProperty ("lockMix", false);
+    padThrow = (bool) tree.getProperty ("padThrow", true);
     windowScale = juce::jlimit (0.75f, 2.0f, (float) tree.getProperty ("windowScale", 1.0f));
-    page = juce::jlimit (0, 4, (int) tree.getProperty ("page", 0));
+    page = juce::jlimit (0, 5, (int) tree.getProperty ("page", 0));
 }
 
 juce::AudioProcessorEditor* Processor::createEditor() { return new Editor (*this); }

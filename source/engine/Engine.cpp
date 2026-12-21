@@ -27,6 +27,7 @@ void Engine::prepare (double sampleRate, int)
     for (auto& s : slots)
         s.prepare (rate);
     master.prepare (rate);
+    house.prepare (rate);
     for (auto* v : { &inL, &inR, &dryL, &dryR, &wetL, &wetR })
         v->assign ((size_t) chunk, 0.0f);
     reset();
@@ -43,6 +44,9 @@ void Engine::reset()
     for (auto& e : envelope)
         e.reset();
     follower.reset();
+    onset.reset();
+    house.reset (randomSeed);
+    crowdBefore = 0.0f;
     sources.fill (0.0f);
     mixNow = inputNow = outputNow = -1.0f;
     current = values;
@@ -79,6 +83,8 @@ double Engine::tailSeconds() const
         t += 10.0;
     for (const auto& s : slots)
         t += s.tail();
+    if (get (crowd) > 0.0f)
+        t += 5.0;
     return t;
 }
 
@@ -126,6 +132,7 @@ GrainSettings Engine::grainSettings() const
     g.freeze = c[freeze] > 0.5f;
     g.lowCut = c[grainLowCut];
     g.highCut = c[grainHighCut];
+    g.glide = c[glide];
     return g;
 }
 
@@ -144,8 +151,26 @@ void Engine::process (float* left, float* right, int n)
         float* l = left + start;
         float* r = stereoIn ? right + start : nullptr;
 
-        // Sources first, from the controls as last modulated (so an LFO can move its
-        // own rate without going round in circles).
+        // The input first: its level and where notes start move things below.
+        const float inTarget = dbToGain (values[input]);
+        if (inputNow < 0.0f)
+            inputNow = inTarget;
+        const float inStep = (inTarget - inputNow) / (float) m;
+        for (int i = 0; i < m; ++i)
+        {
+            inputNow += inStep;
+            inL[(size_t) i] = l[i] * inputNow;
+            inR[(size_t) i] = (stereoIn ? r[i] : l[i]) * inputNow;
+        }
+        inputNow = inTarget;
+        sources[(size_t) Source::follower] = follower.process (inL.data(), inR.data(), m, (float) rate, values[followAttack] * 0.001f,
+                                                               values[followRelease] * 0.001f, values[followGain]);
+        const bool hit = onset.process (inL.data(), inR.data(), m, (float) rate, values[transientSens] * 0.01f);
+        sources[(size_t) Source::transient] = onset.value();
+        sources[(size_t) Source::crowd] = house.activity();
+
+        // Then the other sources, from the controls as last modulated (so an LFO can move
+        // its own rate without going round in circles).
         sources[(size_t) Source::none] = 0.0f;
         sources[(size_t) Source::macro1] = values[macro1] * 0.01f;
         sources[(size_t) Source::macro2] = values[macro2] * 0.01f;
@@ -161,29 +186,26 @@ void Engine::process (float* left, float* right, int n)
         for (int k = 0; k < envelopes; ++k)
         {
             const int rateP = k == 0 ? env1Rate : env2Rate;
-            sources[(size_t) Source::env1 + (size_t) k] = values[(size_t) rateP + 1] > 0.5f
-                                                             ? envelope[(size_t) k].synced (shapes[(size_t) k], beat, lfoBeats ((int) values[(size_t) rateP + 2]))
-                                                             : envelope[(size_t) k].freeRun (shapes[(size_t) k], current[(size_t) rateP], seconds);
+            const bool retrigger = values[(size_t) (k == 0 ? env1Retrigger : env2Retrigger)] > 0.5f;
+            const bool synced = values[(size_t) rateP + 1] > 0.5f;
+            auto& env = envelope[(size_t) k];
+            if (retrigger && hit)
+                env.restart();
+            double hz = current[(size_t) rateP];
+            if (synced && retrigger)
+                hz = bpm / 60.0 / lfoBeats ((int) values[(size_t) rateP + 2]);   // the song's length, from each note
+            sources[(size_t) Source::env1 + (size_t) k] = synced && ! retrigger
+                                                             ? env.synced (shapes[(size_t) k], beat, lfoBeats ((int) values[(size_t) rateP + 2]))
+                                                             : env.freeRun (shapes[(size_t) k], (float) hz, seconds);
         }
-
-        // Input gain, glided.
-        const float inTarget = dbToGain (values[input]);
-        if (inputNow < 0.0f)
-            inputNow = inTarget;
-        const float inStep = (inTarget - inputNow) / (float) m;
-        for (int i = 0; i < m; ++i)
-        {
-            inputNow += inStep;
-            inL[(size_t) i] = l[i] * inputNow;
-            inR[(size_t) i] = (stereoIn ? r[i] : l[i]) * inputNow;
-        }
-        inputNow = inTarget;
-        sources[(size_t) Source::follower] = follower.process (inL.data(), inR.data(), m, (float) rate, values[followAttack] * 0.001f,
-                                                               values[followRelease] * 0.001f, values[followGain]);
         modulate();
 
-        // Grains, then the two effect slots, on the wet signal only.
-        grains.process (inL.data(), inR.data(), wetL.data(), wetR.data(), m, grainSettings());
+        // Grains, then the two effect slots, on the wet signal only. A hard note can
+        // set off a burst of extra grains.
+        const auto settings = grainSettings();
+        if (hit && current[burst] > 0.0f)
+            grains.burst ((int) std::round (current[burst] * 0.08f), settings);
+        grains.process (inL.data(), inR.data(), wetL.data(), wetR.data(), m, settings);
         for (int s = 0; s < fxSlots; ++s)
         {
             const int base = fx1Type + 5 * s;
@@ -204,6 +226,28 @@ void Engine::process (float* left, float* right, int n)
             dryR[(size_t) i] = inR[(size_t) i] + mixNow * (wetR[(size_t) i] - inR[(size_t) i]);
         }
         mixNow = mixTarget;
+
+        // The crowd, after the mix so that Mix and Lock mix leave it alone.
+        if (current[crowd] > 0.0f || crowdBefore > 0.0f)
+        {
+            CrowdSettings cs;
+            cs.level = current[crowd] * 0.01f;
+            cs.members = (int) values[members];
+            cs.murmur = current[murmur] * 0.01f;
+            cs.rumble = current[rumble] * 0.01f;
+            cs.calls = current[calls] * 0.01f;
+            cs.call = (int) values[callType];
+            cs.swellsPerMinute = current[swellRate];
+            cs.react = values[react] * 0.01f;
+            cs.keep = values[keepMurmur] > 0.5f;
+            cs.swell = values[swell] > 0.5f;
+            cs.distance = current[crowdRoom] * 0.01f;
+            cs.drive = sources[(size_t) Source::follower];
+            cs.accent = hit;
+            cs.accentStrength = onset.strength();
+            house.process (dryL.data(), dryR.data(), m, cs);
+        }
+        crowdBefore = current[crowd];
         master.process (dryL.data(), dryR.data(), m, current[compress] * 0.01f, current[lowCut], current[highCut]);
 
         const float outTarget = dbToGain (values[output]);

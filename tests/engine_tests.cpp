@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <functional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -473,6 +474,219 @@ void robustness()
     check (c.get (hh::pitch) == 0.0f && c.get (hh::density) == 100.0f, "impossible values are refused");
 }
 
+// A plucked note every `every` seconds.
+Signal plucks (double seconds, double rate, double every = 0.5, float amp = 0.5f)
+{
+    Signal s ((size_t) (seconds * rate));
+    for (size_t i = 0; i < s.size(); ++i)
+    {
+        const double t = (double) i / rate, since = std::fmod (t, every);
+        s[i] = amp * (float) (std::exp (-since * 8.0) * std::sin (twoPi * 196.0 * t));
+    }
+    return s;
+}
+
+void presetsSpellEverything()
+{
+    // Every line of every factory preset names a real setting and a value it takes, so
+    // a typo can't silently leave a preset at its default.
+    bool ok = true;
+    for (const auto& p : hh::factoryPresets())
+    {
+        std::istringstream in (p.settings);
+        std::string line;
+        while (std::getline (in, line))
+        {
+            const auto space = line.find (' ');
+            const std::string id = line.substr (0, space), rest = space == std::string::npos ? "" : line.substr (space + 1);
+            if (id == "envelope1Shape" || id == "envelope2Shape")
+            {
+                hh::Shape s;
+                ok &= s.fromText (rest);
+                continue;
+            }
+            const int param = hh::find (id);
+            bool known = param >= 0;
+            if (known && hh::info (param).choices != nullptr)
+            {
+                bool named = false;
+                for (int c = 0; c < hh::info (param).numChoices; ++c)
+                    named |= rest == hh::info (param).choices[c];
+                char* end = nullptr;
+                std::strtof (rest.c_str(), &end);
+                known = named || end != rest.c_str();
+            }
+            if (! known)
+                std::printf ("     preset \"%s\": \"%s\" isn't understood\n", p.name, line.c_str());
+            ok &= known;
+        }
+    }
+    check (ok, "every line of every factory preset is understood");
+}
+
+void transients()
+{
+    hh::Engine e = fresh();
+    const auto in = plucks (3.0, 48000.0);
+    run (e, in, in);
+    check (std::abs (e.transients() - 6) <= 1, "a pluck every half second for 3 s: about 6 transients", e.transients());
+    hh::Engine f = fresh();
+    const auto steady = sine (220.0, 3.0, 48000.0, 0.4f);
+    run (f, steady, steady);
+    check (f.transients() <= 1, "a steady tone gives no transients after its start", f.transients());
+
+    hh::Engine b0 = fresh(), b1 = fresh();
+    b1.set (hh::burst, 100.0f);
+    run (b0, in, in);
+    run (b1, in, in);
+    check (b1.grainsStarted() >= b0.grainsStarted() + 30, "Burst starts extra grains on each pick", b1.grainsStarted() - b0.grainsStarted());
+
+    // A retriggered envelope starts again at each pick, whatever the bar says.
+    hh::Engine r = fresh();
+    r.set (hh::env1Retrigger, 1.0f);
+    r.set (hh::env1Sync, 1.0f);
+    r.set (hh::env1Division, 13.0f);   // 4 bars: far longer than half a second
+    r.setTransport (7.3, 120.0, true);
+    const auto two = plucks (1.02, 48000.0);
+    run (r, two, two);
+    check (r.envelopePosition (0) < 0.02, "and a retriggered envelope starts again on each pick", r.envelopePosition (0));
+}
+
+void glide()
+{
+    double low = 0.0, high = 0.0;
+    for (const float st : { 0.0f, 12.0f })
+    {
+        hh::Engine e = fresh();
+        e.set (hh::grainSize, 400.0f);
+        e.set (hh::density, 20.0f);
+        e.set (hh::position, 500.0f);
+        e.set (hh::spray, 0.0f);
+        e.set (hh::scale, 0.0f);
+        e.set (hh::glide, st);
+        const auto in = sine (220.0, 2.0, 48000.0, 0.4f);
+        const auto out = run (e, in, in);
+        (st == 0.0f ? low : high) = loudestHz (out.first, 48000, 15, 48000.0);
+    }
+    check (std::abs (low - 220.0) < 5.0 && high > 240.0 && high < 450.0, "grains gliding up an octave sound above the input, below its octave", high);
+
+    bool ok = true;
+    for (const float st : { -12.0f, 12.0f })
+        for (const float pitchSt : { -24.0f, 24.0f })
+            for (const float frozen : { 0.0f, 1.0f })
+            {
+                hh::Engine e = fresh();
+                e.set (hh::glide, st);
+                e.set (hh::pitch, pitchSt);
+                e.set (hh::grainSize, 1000.0f);
+                e.set (hh::position, 2000.0f);
+                e.set (hh::reverse, 50.0f);
+                const auto in = noise (2.0, 48000.0, 0.5f);
+                auto out = run (e, in, in);
+                e.set (hh::freeze, frozen);
+                const auto more = run (e, in, in);
+                ok &= finite (out.first) && finite (more.first) && peak (more.first) < 4.0;
+            }
+    check (ok, "gliding grains stay sound at the extremes, frozen or not");
+}
+
+void chamber()
+{
+    // An impulse into the Chamber: a tail that dies away, longer with more Decay.
+    double tails[2] {};
+    for (int k = 0; k < 2; ++k)
+    {
+        hh::EffectSlot slot;
+        slot.prepare (48000.0);
+        Signal l (48000 * 6, 0.0f), r (48000 * 6, 0.0f);
+        l[100] = r[100] = 1.0f;
+        for (size_t i = 0; i < l.size(); i += 256)
+            slot.process (l.data() + i, r.data() + i, 256, hh::Effect::chamber, k == 0 ? 0.3f : 0.9f, 0.3f, 0.5f, 1.0f);
+        tails[k] = db (rms (l, 48000, 72000));   // from 1 to 1.5 s
+        const bool fades = rms (l, 48000 * 5, 48000 * 6) < 1.0e-4;
+        if (k == 1)
+            check (finite (l) && peak (l) < 2.0 && fades, "the Chamber rings on and dies away, bounded");
+    }
+    check (tails[1] > tails[0] + 10.0, "more Decay, a longer tail (dB more at 1 s)", tails[1] - tails[0]);
+    check (hh::controlText (hh::Effect::chamber, 1, 0.9f) == "Gallery" && std::string (hh::controlName (hh::Effect::chamber, 2)) == "Occupancy",
+           "the Chamber's controls are named for the room");
+}
+
+void house()
+{
+    const auto silence = Signal (48000 * 4, 0.0f);
+    {
+        hh::Engine e = fresh();
+        e.set (hh::crowd, 100.0f);
+        const auto out = run (e, silence, silence);
+        check (peak (out.first) == 0.0, "with nobody playing and Keep Murmuring off, the House is silent");
+    }
+    {
+        hh::Engine e = fresh();
+        e.set (hh::crowd, 100.0f);
+        e.set (hh::keepMurmur, 1.0f);
+        const auto out = run (e, silence, silence);
+        const double level = db (rms (out.first, 48000 * 2));
+        check (finite (out.first) && level > -45.0 && level < -10.0 && peak (out.first) < 1.0, "Keep Murmuring: the House talks on its own (dB)", level);
+    }
+    {
+        // Playing brings it in; stopping lets it fall quiet.
+        hh::Engine e = fresh();
+        e.set (hh::mix, 0.0f);
+        e.set (hh::crowd, 100.0f);
+        e.set (hh::swellRate, 0.0f);
+        Signal in = plucks (4.0, 48000.0);
+        in.resize (48000 * 14, 0.0f);
+        const auto out = run (e, in, in);
+        Signal crowd (out.first.size());
+        for (size_t i = 0; i < crowd.size(); ++i)
+            crowd[i] = out.first[i] - in[i];
+        const double during = db (rms (crowd, 48000 * 2, 48000 * 4)), after = db (rms (crowd, 48000 * 12, 48000 * 14));
+        check (during > -45.0 && after < during - 30.0, "the House comes in while you play and falls quiet after (dB lost)", during - after);
+    }
+    bool calls = true;
+    const auto longer = Signal (48000 * 6, 0.0f);
+    for (int call = 1; call < (int) hh::Call::count; ++call)
+    {
+        hh::Engine e = fresh();
+        e.set (hh::crowd, 100.0f);
+        e.set (hh::callType, (float) call);
+        e.set (hh::swellRate, 0.0f);
+        e.set (hh::swell, 1.0f);
+        const auto out = run (e, longer, longer);
+        const double loud = db (rms (out.first, 0, 48000)), end = db (rms (out.first, 48000 * 5, 48000 * 6));
+        calls &= finite (out.first) && peak (out.first) < 1.0 && loud > -50.0 && end < loud - 40.0 && e.swells() == 1;
+        if (! calls)
+        {
+            std::printf ("     call \"%s\": %.1f dB, then %.1f dB\n", hh::info (hh::callType).choices[call], loud, end);
+            break;
+        }
+    }
+    check (calls, "each call is heard once when Swell switches on, then ends");
+    {
+        hh::Engine e = fresh();
+        e.set (hh::crowd, 100.0f);
+        e.set (hh::swellRate, 0.0f);
+        e.set (hh::swell, 1.0f);
+        run (e, silence, silence);
+        e.set (hh::swell, 0.0f);
+        run (e, silence, silence);
+        e.set (hh::swell, 1.0f);
+        run (e, silence, silence);
+        check (e.swells() == 2, "Swell calls out each time it switches on, not while it stays on", e.swells());
+    }
+    {
+        // Random swells, roughly at the rate asked for.
+        hh::Engine e = fresh();
+        e.set (hh::crowd, 100.0f);
+        e.set (hh::keepMurmur, 1.0f);
+        e.set (hh::swellRate, 12.0f);
+        const auto minute = Signal (48000 * 60, 0.0f);
+        run (e, minute, minute);
+        check (e.swells() >= 6 && e.swells() <= 18, "12 swells a minute: about 12 in a minute", e.swells());
+    }
+}
+
 void speed()
 {
     const double rate = 48000.0;
@@ -484,6 +698,12 @@ void speed()
     e.set (hh::fx1Type, (float) hh::Effect::phaser);
     e.set (hh::fx2Type, (float) hh::Effect::reverb);
     e.set (hh::compress, 50.0f);
+    e.set (hh::glide, 7.0f);
+    e.set (hh::crowd, 100.0f);
+    e.set (hh::members, 650.0f);
+    e.set (hh::keepMurmur, 1.0f);
+    e.set (hh::swellRate, 20.0f);
+    e.set (hh::react, 100.0f);
     const auto in = noise (10.0, rate, 0.3f);
     const auto t0 = std::chrono::steady_clock::now();
     run (e, in, in, 256);
@@ -508,6 +728,11 @@ int main()
     effects();
     presets();
     robustness();
+    presetsSpellEverything();
+    transients();
+    glide();
+    chamber();
+    house();
     speed();
     std::printf ("\n%s: %d failed\n", failures == 0 ? "PASSED" : "FAILED", failures);
     return failures == 0 ? 0 : 1;

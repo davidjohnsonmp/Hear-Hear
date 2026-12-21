@@ -7,14 +7,14 @@
 #include <memory>
 #include <vector>
 
-class Panel final : public juce::Component, private juce::Timer
+class Panel final : public juce::Component, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
     explicit Panel (Processor&);
     ~Panel() override;
 
-    static constexpr int width = 1000, height = 640;
-    static constexpr int pages = 5;
+    static constexpr int width = 1000, height = 690;
+    static constexpr int pages = 6;
     void paint (juce::Graphics&) override;
     void resized() override;
     void showPage (int);
@@ -38,12 +38,15 @@ private:
     std::vector<std::unique_ptr<Pick>> picks;
     std::array<std::vector<juce::Component*>, pages> onPage;
 
-    std::array<juce::TextButton, pages> tabs;
+    std::array<PageTab, pages> tabs;
     juce::TextButton presetName, previous { "<" }, next { ">" }, lockMix { "Lock mix" }, bypass { "Bypass" };
+    juce::TextButton throwPad { "Throw" }, swellNow { "Swell now" };
+    std::vector<std::unique_ptr<SourceChip>> chips;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAttachment;
     XyPad pad;
     GrainCloud cloud, cloudBelow;
     EnvelopeEditor envelope1, envelope2;
+    CrowdView house;
     std::unique_ptr<juce::FileChooser> chooser;
     int page = 0, lastFrame = -1, quietTicks = 100;
     juce::String padText1, padText2;

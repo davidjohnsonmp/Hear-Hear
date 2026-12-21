@@ -6,6 +6,7 @@
 // tests and the render tool all run the same code.
 #pragma once
 
+#include "Chamber.h"
 #include "Effects.h"
 #include "Granulator.h"
 #include "Modulators.h"
@@ -45,8 +46,12 @@ public:
     float source (Source s) const { return sources[(size_t) s]; }
     double envelopePosition (int which) const { return envelope[(size_t) std::clamp (which, 0, envelopes - 1)].position(); }
     int activeGrains() const { return grains.activeGrains(); }
+    int grainsStarted() const { return grains.grainsStarted(); }
     int grainView (Granulator::View* out, int most) const { return grains.view (out, most); }
     float compression() const { return master.reduction(); }
+    int crowdView (Crowd::View* out, int most) const { return house.view (out, most); }
+    int transients() const { return onset.count(); }
+    int swells() const { return house.swellsStarted(); }
     double tailSeconds() const;
 
     // Every setting and both drawn envelopes as text, one per line: "id value".
@@ -70,6 +75,9 @@ private:
     std::array<Lfo, 2> lfo;
     std::array<LoopEnvelope, envelopes> envelope;
     Follower follower;
+    Onset onset;
+    Crowd house;
+    float crowdBefore = 0.0f;
 
     double beat = 0.0, bpm = 120.0;
     bool hostPlaying = false;

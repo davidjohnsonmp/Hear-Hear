@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Must be set before project() so it reaches the compiler checks.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest macOS the plug-in supports")
 
-project(HearHear VERSION 1.0.0 LANGUAGES C CXX)
+project(HearHear VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,7 @@ add_library(hh_engine STATIC
     source/engine/Granulator.cpp
     source/engine/Effects.cpp
     source/engine/Modulators.cpp
+    source/engine/Chamber.cpp
     source/engine/Engine.cpp
     source/engine/Presets.cpp)
 target_include_directories(hh_engine PUBLIC source/engine)
